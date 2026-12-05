@@ -49,10 +49,21 @@ const timetableSetBulkSchema = z.strictObject({
     .max(MAX_BULK_TIMETABLE_SET_COUNT, BULK_TIMETABLE_SET_COUNT_LIMIT_MESSAGE),
 });
 
-const timetableSetCreateSchema = z.union([
-  timetableSetSchema,
-  timetableSetBulkSchema,
-]);
+const timetableSetCreateSchema = z.transform((input, ctx) => {
+  // Select the strict schema before parsing so array limits keep their field paths.
+  const schema =
+    typeof input === "object" && input !== null && Object.hasOwn(input, "sets")
+      ? timetableSetBulkSchema
+      : timetableSetSchema;
+  const result = schema.safeParse(input);
+  if (!result.success) {
+    for (const { path, message } of result.error.issues) {
+      ctx.addIssue({ code: "custom", path, message });
+    }
+    return z.NEVER;
+  }
+  return result.data;
+});
 
 type Context = {
   params: Promise<{ workplaceId: string }>;

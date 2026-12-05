@@ -94,17 +94,19 @@ function createdSet(id = "set-1") {
 
 async function expectLimitValidationError(
   response: { status: number; json: () => Promise<unknown> },
+  field: "items" | "sets",
   message: string,
 ) {
   expect(response.status).toBe(400);
   const payload = (await response.json()) as {
     error?: unknown;
-    details?: { fieldErrors?: unknown };
+    details?: { fieldErrors?: Record<string, unknown> };
   };
 
   expect(payload.error).toBe("入力値が不正です");
-  expect(payload.details?.fieldErrors).toEqual(expect.any(Object));
-  expect(JSON.stringify(payload.details?.fieldErrors)).toContain(message);
+  expect(payload.details?.fieldErrors?.[field]).toEqual(
+    expect.arrayContaining([message]),
+  );
 }
 
 describe("timetable batch limits in route actions", () => {
@@ -137,11 +139,11 @@ describe("timetable batch limits in route actions", () => {
   });
 
   it.each([
-    ["single", (itemCount: number) => createSet(itemCount)],
-    ["bulk", (itemCount: number) => ({ sets: [createSet(itemCount)] })],
-  ])(
+    ["single", "items", (itemCount: number) => createSet(itemCount)],
+    ["bulk", "sets", (itemCount: number) => ({ sets: [createSet(itemCount)] })],
+  ] as const)(
     "rejects %s input with 31 timetable items before its transaction",
-    async (_, buildPayload) => {
+    async (_, field, buildPayload) => {
       const response = await createTimetableRouteAction(
         createRequest(buildPayload(31)),
         { params: Promise.resolve({ workplaceId: "workplace-1" }) },
@@ -152,6 +154,7 @@ describe("timetable batch limits in route actions", () => {
 
       await expectLimitValidationError(
         response,
+        field,
         "時間割セットのコマは30件までです。",
       );
       expect(prismaTransactionMock).not.toHaveBeenCalled();
@@ -180,11 +183,15 @@ describe("timetable batch limits in route actions", () => {
   );
 
   it.each([
-    ["single", (period: number) => createSetWithPeriod(period)],
-    ["bulk", (period: number) => ({ sets: [createSetWithPeriod(period)] })],
-  ])(
+    ["single", "items", (period: number) => createSetWithPeriod(period)],
+    [
+      "bulk",
+      "sets",
+      (period: number) => ({ sets: [createSetWithPeriod(period)] }),
+    ],
+  ] as const)(
     "rejects a %s input whose timetable item is period 31 before its transaction",
-    async (_, buildPayload) => {
+    async (_, field, buildPayload) => {
       const response = await createTimetableRouteAction(
         createRequest(buildPayload(31)),
         { params: Promise.resolve({ workplaceId: "workplace-1" }) },
@@ -195,6 +202,7 @@ describe("timetable batch limits in route actions", () => {
 
       await expectLimitValidationError(
         response,
+        field,
         "コマ番号は30以下の整数で入力してください。",
       );
       expect(prismaTransactionMock).not.toHaveBeenCalled();
@@ -236,8 +244,23 @@ describe("timetable batch limits in route actions", () => {
 
     await expectLimitValidationError(
       response,
+      "sets",
       "時間割セットの一括作成は20件までです。",
     );
+    expect(prismaTransactionMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects input mixing single and bulk timetable fields before its transaction", async () => {
+    const response = await createTimetableRouteAction(
+      createRequest({ ...createSet(1), sets: [createSet(1)] }),
+      { params: Promise.resolve({ workplaceId: "workplace-1" }) },
+    );
+    if (!response) {
+      throw new Error("create timetable route did not return a response");
+    }
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: "入力値が不正です" });
     expect(prismaTransactionMock).not.toHaveBeenCalled();
   });
 
@@ -280,6 +303,7 @@ describe("timetable batch limits in route actions", () => {
 
     await expectLimitValidationError(
       response,
+      "items",
       "時間割セットのコマは30件までです。",
     );
     expect(prismaTransactionMock).not.toHaveBeenCalled();
@@ -324,6 +348,7 @@ describe("timetable batch limits in route actions", () => {
 
     await expectLimitValidationError(
       response,
+      "items",
       "コマ番号は30以下の整数で入力してください。",
     );
     expect(prismaTransactionMock).not.toHaveBeenCalled();
