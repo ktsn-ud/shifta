@@ -8,17 +8,25 @@ import {
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import { BulkShiftEditPageClient } from "@/components/shifts/bulk-shift-edit-page-client";
+import { BulkShiftEditTable } from "@/components/shifts/bulk-shift-edit-table";
 import { useBulkShiftEditPayrollPreview } from "@/components/shifts/use-bulk-shift-edit-payroll-preview";
 import { useMonthShifts } from "@/hooks/use-month-shifts";
 import { invalidateAfterShiftMutation } from "@/lib/query/invalidation";
 import { upsertMonthShiftsInCachesOptimistically } from "@/lib/query/optimistic-shifts";
 import { getBrowserQueryClient } from "@/lib/query/query-client";
 
+jest.mock("@/components/shifts/bulk-shift-edit-table", () => ({
+  BulkShiftEditTable: jest.fn(),
+}));
 jest.mock("@/components/shifts/use-bulk-shift-edit-payroll-preview", () => ({
   useBulkShiftEditPayrollPreview: jest.fn(),
 }));
 
 const replaceMock = jest.fn();
+const bulkShiftEditTableMock = jest.mocked(BulkShiftEditTable);
+const { BulkShiftEditTable: ActualBulkShiftEditTable } = jest.requireActual<
+  typeof import("@/components/shifts/bulk-shift-edit-table")
+>("@/components/shifts/bulk-shift-edit-table");
 const useMonthShiftsMock = jest.mocked(useMonthShifts);
 const invalidateAfterShiftMutationMock = jest.mocked(
   invalidateAfterShiftMutation,
@@ -347,6 +355,9 @@ function selectItem(name: string, index = 0): HTMLButtonElement {
 describe("BulkShiftEditPageClient", () => {
   beforeEach(() => {
     jest.resetAllMocks();
+    bulkShiftEditTableMock.mockImplementation((props) => (
+      <ActualBulkShiftEditTable {...props} />
+    ));
     getBrowserQueryClientMock.mockReturnValue("query-client" as never);
     useBulkShiftEditPayrollPreviewMock.mockImplementation((input) =>
       input.beforeShifts.length === 0
@@ -758,13 +769,24 @@ describe("BulkShiftEditPageClient", () => {
       }),
     );
     const fetchMock = globalThis.fetch as jest.Mock;
+    bulkShiftEditTableMock.mockImplementation(({ rows, onUpdate }) => (
+      <button
+        type="button"
+        onClick={() => {
+          for (const row of rows) {
+            onUpdate(row.id, "comment", "変更");
+          }
+        }}
+      >
+        全行のコメントを変更
+      </button>
+    ));
     renderPage(shifts);
 
-    for (const shift of shifts) {
-      fireEvent.change(screen.getByLabelText(`${shift.id} コメント`), {
-        target: { value: "変更" },
-      });
-    }
+    await user.click(
+      screen.getByRole("button", { name: "全行のコメントを変更" }),
+    );
+    expect(screen.getByText("変更 32 件")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "変更を保存" }));
 
