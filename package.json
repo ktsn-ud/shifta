@@ -65,7 +65,7 @@
   },
   "pnpm": {
     "overrides": {
-      "effect@<=3.22.0": ">=3.22.1",
+      "effect@<=3.22.0": "^3.22.1",
       "deepmerge-ts@<8.0.0": ">=8.0.0",
       "@types/react": "19.3.3",
       "@types/react-dom": "19.3.0"
