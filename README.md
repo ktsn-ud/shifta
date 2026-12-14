@@ -24,7 +24,7 @@
 
 ### Google 連携を使わないローカル開発
 
-シフト登録・勤務先管理・給与集計は、開発用 PostgreSQL とサンプルユーザーで試せます。Node.js 20+、pnpm 10.32.1、ローカルの Docker と Docker Compose が必要です。
+シフト登録・勤務先管理・給与集計は、開発用 PostgreSQL とサンプルユーザーで試せます。Node.js 20+、pnpm 10.32.1、ローカルの Unix ソケットで接続する Docker と Docker Compose が必要です。リモートの Docker を選択している場合、起動スクリプトは開発用の認証情報を読み込む前に停止します。
 
 ```bash
 pnpm install --frozen-lockfile

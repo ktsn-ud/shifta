@@ -10,6 +10,19 @@ esac
 
 cd -- "$(dirname -- "$0")/../.."
 
+# Resolve Docker's context before creating or reading credentials. Pin Compose to
+# the checked socket so a context switch cannot redirect the database password.
+if [[ -z "${DOCKER_CONTEXT:-}" && -n "${DOCKER_HOST:-}" ]]; then
+  docker_host="$DOCKER_HOST"
+else
+  docker_host="$(env -u DOCKER_HOST docker context inspect --format '{{.Endpoints.docker.Host}}')"
+fi
+if [[ "$docker_host" != unix:///* || ! -S "${docker_host#unix://}" ]]; then
+  printf 'Shifta local development requires a local Docker Unix socket. Select a local Docker context and try again.\n' >&2
+  exit 1
+fi
+local_docker=(env -u DOCKER_CONTEXT -u DOCKER_HOST -u DOCKER_TLS -u DOCKER_TLS_VERIFY -u DOCKER_CERT_PATH docker --host "$docker_host")
+
 credentials_file=.env.shifta-local
 # Open the credentials file without following symlinks and keep its contents within the script.
 credentials="$(node --input-type=module - "$credentials_file" <<'NODE'
@@ -54,7 +67,7 @@ fi
 
 export SHIFTA_LOCAL_POSTGRES_PASSWORD="${password_line#*=}"
 project="shifta-local-$(node -p 'require("node:crypto").createHash("sha256").update(process.cwd()).digest("hex").slice(0, 12)')"
-compose=(docker compose --env-file /dev/null --project-name "$project" -f scripts/local-dev/compose.yml)
+compose=("${local_docker[@]}" compose --env-file /dev/null --project-name "$project" -f scripts/local-dev/compose.yml)
 "${compose[@]}" up -d --wait db
 
 if [[ "${1:-}" == --db-only ]]; then
