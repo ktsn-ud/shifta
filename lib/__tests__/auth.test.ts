@@ -43,7 +43,15 @@ type SessionRecord = AdapterSession & {
   user: SessionUser;
 };
 
+type DevelopmentToken = {
+  email?: string;
+  sub?: string;
+  shiftaLocalDevelopment?: boolean;
+};
+
 type CapturedNextAuthConfig = {
+  providers: { id: string; authorize?: (credentials: unknown) => unknown }[];
+  session?: { strategy: string };
   adapter: {
     linkAccount?: (...args: readonly unknown[]) => Promise<unknown> | unknown;
     getSessionAndUser?:
@@ -51,6 +59,10 @@ type CapturedNextAuthConfig = {
       | ((...args: readonly unknown[]) => SessionAndUser | null);
   };
   callbacks: {
+    jwt?: (params: {
+      token: DevelopmentToken;
+      account?: { provider: string };
+    }) => DevelopmentToken | null;
     authorized: (params: {
       auth: SessionPayload | null;
       request: {
@@ -78,6 +90,7 @@ const mockGoogleProvider = jest.fn();
 const mockEncryptOAuthToken = jest.fn((value: string | null) => value);
 const mockPrismaAdapterFactory = jest.fn();
 const mockPrismaSessionFindUnique = jest.fn();
+const mockPrismaUserFindUnique = jest.fn();
 
 let mockCapturedConfig: CapturedNextAuthConfig | undefined;
 
@@ -89,6 +102,11 @@ jest.mock("next-auth", () => ({
 jest.mock("next-auth/providers/google", () => ({
   __esModule: true,
   default: (...args: readonly unknown[]) => mockGoogleProvider(...args),
+}));
+
+jest.mock("next-auth/providers/credentials", () => ({
+  __esModule: true,
+  default: (options: unknown) => options,
 }));
 
 jest.mock("@auth/prisma-adapter", () => ({
@@ -106,7 +124,8 @@ jest.mock("@/lib/prisma", () => ({
       updateMany: jest.fn(),
     },
     user: {
-      findUnique: jest.fn(),
+      findUnique: (...args: readonly unknown[]) =>
+        mockPrismaUserFindUnique(...args),
       update: jest.fn(),
     },
   },
@@ -454,5 +473,84 @@ describe("lib/auth", () => {
     })) as Response;
 
     expect(response.headers.get("location")).toBe("https://example.com/my");
+  });
+
+  describe("開発専用ログイン", () => {
+    const fixtureEmail = "developer@shifta.invalid";
+    const testToken = "test-only-login-token".repeat(2);
+
+    beforeEach(() => {
+      jest.replaceProperty(process, "env", {
+        ...process.env,
+        NODE_ENV: "development",
+        SHIFTA_LOCAL_DEV: "1",
+        DATABASE_URL: "postgresql://127.0.0.1:55432/shifta",
+        AUTH_SECRET: "test-only-auth-secret".repeat(2),
+        SHIFTA_DEV_LOGIN_TOKEN: testToken,
+      });
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it.each<[string, Partial<NodeJS.ProcessEnv>]>([
+      ["本番モード", { NODE_ENV: "production" }],
+      ["明示的な有効化なし", { SHIFTA_LOCAL_DEV: "" }],
+      ["外部DB", { DATABASE_URL: "postgresql://db.example.com/shifta" }],
+      [
+        "外部ホストを指定する接続オプション",
+        { DATABASE_URL: "postgresql://localhost/shifta?host=db.example.com" },
+      ],
+    ])("%s では Google 認証だけを公開する", async (_, overrides) => {
+      jest.replaceProperty(process, "env", { ...process.env, ...overrides });
+
+      await loadAuthModule();
+
+      expect(mockCapturedConfig?.providers.map(({ id }) => id)).toEqual([
+        "google",
+      ]);
+    });
+
+    it("有効なトークンでだけ固定の開発ユーザーを認証する", async () => {
+      const user = { id: "fixture-user", email: fixtureEmail };
+      mockPrismaUserFindUnique.mockResolvedValue(user);
+      await loadAuthModule();
+
+      const providers = mockCapturedConfig?.providers;
+      expect(providers?.map(({ id }) => id)).toEqual(["local-development"]);
+      expect(mockCapturedConfig?.session?.strategy).toBe("jwt");
+      const authorize = providers?.[0].authorize;
+
+      await expect(authorize?.({ token: "wrong-token" })).resolves.toBeNull();
+      expect(mockPrismaUserFindUnique).not.toHaveBeenCalled();
+      await expect(
+        authorize?.({ token: testToken, email: "other@example.com" }),
+      ).resolves.toEqual(user);
+      expect(mockPrismaUserFindUnique).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { email: fixtureEmail } }),
+      );
+    });
+
+    it("開発ログインから発行された固定ユーザーのトークンだけを受け付ける", async () => {
+      await loadAuthModule();
+
+      const jwt = mockCapturedConfig?.callbacks.jwt;
+      expect(
+        jwt?.({ token: { email: fixtureEmail, sub: "fixture" } }),
+      ).toBeNull();
+      expect(
+        jwt?.({
+          token: { email: "other@example.com", sub: "fixture" },
+          account: { provider: "local-development" },
+        }),
+      ).toBeNull();
+      const token = jwt?.({
+        token: { email: fixtureEmail, sub: "fixture" },
+        account: { provider: "local-development" },
+      });
+      expect(token).toMatchObject({ email: fixtureEmail, sub: "fixture" });
+      expect(jwt?.({ token: token! })).toEqual(token);
+    });
   });
 });

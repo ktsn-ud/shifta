@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { Suspense, type ReactNode } from "react";
 import { requireCurrentUser } from "@/lib/api/current-user";
+import { isLocalDevelopmentEnabled } from "@/lib/dev-mode";
 import Loading from "./loading";
 
 export const metadata: Metadata = {
@@ -26,7 +27,7 @@ async function CalendarSetupContent({
     redirect("/login");
   }
 
-  if (current.user.calendarId) {
+  if (current.user.calendarId || isLocalDevelopmentEnabled()) {
     redirect("/my");
   }
 

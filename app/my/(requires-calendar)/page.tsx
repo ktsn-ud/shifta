@@ -7,6 +7,7 @@ import {
 import { redirectToCalendarSetupIfNeeded } from "@/lib/api/calendar-setup-guard";
 import { requireCurrentUser } from "@/lib/api/current-user";
 import { parseDateOnly } from "@/lib/api/date-time";
+import { isLocalDevelopmentEnabled } from "@/lib/dev-mode";
 import {
   addMonths,
   endOfMonth,
@@ -89,6 +90,7 @@ async function DashboardPageContent({ searchParams }: DashboardPageProps) {
     return (
       <DashboardPageClient
         key={startDate}
+        calendarSyncDisabled={isLocalDevelopmentEnabled()}
         currentUserId={current.user.id}
         initialMonthShifts={initialMonthShifts}
         initialMonthStartDate={startDate}

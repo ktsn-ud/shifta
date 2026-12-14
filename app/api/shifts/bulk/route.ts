@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { after } from "next/server";
 import { z } from "zod";
 import { requireCurrentUser } from "@/lib/api/current-user";
 import { consumeBulkShiftCreateRateLimit } from "@/lib/api/bulk-shift-rate-limit";
@@ -19,7 +18,8 @@ import { prisma } from "@/lib/prisma";
 import { jsonNoStore } from "@/lib/api/cache-control";
 import { revalidateShiftDomainTags } from "@/lib/cache/revalidate";
 import { resolveAffectedPaymentMonthKeys } from "@/lib/payroll/affected-payment-month";
-import { buildPendingSyncResponse } from "@/lib/google-calendar/sync-response";
+import { scheduleCalendarSync } from "@/lib/google-calendar/schedule-sync";
+import { isLocalDevelopmentEnabled } from "@/lib/dev-mode";
 import {
   BULK_SHIFT_LIMIT_MESSAGE,
   MAX_BULK_SHIFT_COUNT,
@@ -102,9 +102,11 @@ async function createShiftsInTransaction(
     return [];
   }
 
+  const local = isLocalDevelopmentEnabled();
   const shiftRows = builtItems.map((built) => ({
     id: randomUUID(),
     ...built.shiftData,
+    ...(local ? { googleSyncStatus: "DISABLED" } : {}),
   }));
 
   const lessonRangeRows = builtItems.flatMap((built, index) => {
@@ -272,7 +274,7 @@ export async function POST(request: Request) {
           })
         : [];
 
-    after(async () => {
+    const sync = scheduleCalendarSync(async () => {
       try {
         const syncResults = await syncShiftsAfterBulkCreate(
           createdShiftIds,
@@ -316,9 +318,9 @@ export async function POST(request: Request) {
           total: createdShiftIds.length,
           synced: 0,
           failed: 0,
-          pending: createdShiftIds.length,
+          pending: sync.pending ? createdShiftIds.length : 0,
         },
-        sync: createdShiftIds.length > 0 ? buildPendingSyncResponse() : null,
+        sync: createdShiftIds.length > 0 ? sync : null,
       },
       { status: 201 },
     );

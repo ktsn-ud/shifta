@@ -1,7 +1,15 @@
 import "server-only";
-import NextAuth from "next-auth";
+import { createHash, timingSafeEqual } from "node:crypto";
+import NextAuth, { AuthError, type NextAuthConfig } from "next-auth";
+import Credentials from "next-auth/providers/credentials";
 import Google from "next-auth/providers/google";
+import { redirect } from "next/navigation";
 import { PrismaAdapter } from "@auth/prisma-adapter";
+import {
+  isLocalDevelopmentEnabled,
+  LOCAL_DEVELOPMENT_EMAIL,
+  LOCAL_DEVELOPMENT_PROVIDER,
+} from "@/lib/dev-mode";
 import { GOOGLE_CALENDAR_OAUTH_SCOPES } from "@/lib/google-calendar/constants";
 import { measureAuthTiming, withAuthTiming } from "@/lib/perf/auth-timing";
 import { prisma } from "@/lib/prisma";
@@ -76,7 +84,7 @@ if (baseGetSessionAndUser) {
       });
     })) as typeof adapter.getSessionAndUser;
 }
-const nextAuthResult = NextAuth({
+const googleAuthConfig = {
   adapter,
   providers: [
     Google({
@@ -201,7 +209,73 @@ const nextAuthResult = NextAuth({
   pages: {
     signIn: "/login",
   },
-});
+} satisfies NextAuthConfig;
+
+function getLocalDevelopmentAuthConfig(): NextAuthConfig {
+  const secret = process.env.AUTH_SECRET;
+  const loginToken = process.env.SHIFTA_DEV_LOGIN_TOKEN;
+  if (!secret || secret.length < 32 || !loginToken || loginToken.length < 32) {
+    throw new Error(
+      "Local Shifta sign-in requires AUTH_SECRET and SHIFTA_DEV_LOGIN_TOKEN (at least 32 characters each).",
+    );
+  }
+
+  const expectedToken = createHash("sha256").update(loginToken).digest();
+  return {
+    secret,
+    pages: googleAuthConfig.pages,
+    providers: [
+      Credentials({
+        id: LOCAL_DEVELOPMENT_PROVIDER,
+        name: "開発用ログイン",
+        credentials: { token: { label: "開発用トークン", type: "password" } },
+        async authorize({ token }) {
+          if (typeof token !== "string") {
+            return null;
+          }
+
+          const suppliedToken = createHash("sha256").update(token).digest();
+          if (!timingSafeEqual(suppliedToken, expectedToken)) {
+            return null;
+          }
+
+          return prisma.user.findUnique({
+            where: { email: LOCAL_DEVELOPMENT_EMAIL },
+            select: { id: true, email: true, name: true, image: true },
+          });
+        },
+      }),
+    ],
+    session: { strategy: "jwt", maxAge: 24 * 60 * 60 },
+    trustHost: true,
+    callbacks: {
+      authorized: googleAuthConfig.callbacks.authorized,
+      jwt({ token, account }) {
+        if (account?.provider === LOCAL_DEVELOPMENT_PROVIDER) {
+          token.shiftaLocalDevelopment = true;
+        }
+        return token.shiftaLocalDevelopment === true &&
+          token.email === LOCAL_DEVELOPMENT_EMAIL &&
+          typeof token.sub === "string"
+          ? token
+          : null;
+      },
+      session({ session, token }) {
+        if (typeof token.sub !== "string") {
+          throw new Error("Local development session is missing its user ID");
+        }
+        session.user.id = token.sub;
+        return session;
+      },
+    },
+  };
+}
+
+const nextAuthResult = NextAuth(
+  isLocalDevelopmentEnabled()
+    ? getLocalDevelopmentAuthConfig()
+    : googleAuthConfig,
+);
 
 const rawAuth = nextAuthResult.auth;
 const rawAuthUntyped = rawAuth as (...args: unknown[]) => unknown;
@@ -209,6 +283,25 @@ const rawAuthUntyped = rawAuth as (...args: unknown[]) => unknown;
 export const handlers = nextAuthResult.handlers;
 export const signIn = nextAuthResult.signIn;
 export const signOut = nextAuthResult.signOut;
+
+export async function signInLocalDevelopment(formData: FormData) {
+  if (!isLocalDevelopmentEnabled()) {
+    redirect("/login");
+  }
+
+  try {
+    await signIn(LOCAL_DEVELOPMENT_PROVIDER, {
+      token: formData.get("token"),
+      redirectTo: "/my",
+    });
+  } catch (error) {
+    if (error instanceof AuthError && error.type === "CredentialsSignin") {
+      redirect("/login?error=CredentialsSignin");
+    }
+    throw error;
+  }
+}
+
 export const auth: typeof rawAuth = ((...args: unknown[]) => {
   if (args.length > 0) {
     return rawAuthUntyped(...args);

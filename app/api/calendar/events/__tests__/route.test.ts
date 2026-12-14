@@ -212,6 +212,39 @@ describe("POST /api/calendar/events", () => {
     expect(getCalendarEventsMock).not.toHaveBeenCalled();
   });
 
+  it("開発モードでは認証後に同期無効を返し、Google の予定を取得しない", async () => {
+    const environment = jest.replaceProperty(process, "env", {
+      ...process.env,
+      NODE_ENV: "development",
+      SHIFTA_LOCAL_DEV: "1",
+      DATABASE_URL: "postgresql://127.0.0.1:55432/shifta",
+    });
+    try {
+      const invalidOrigin = await POST(
+        buildRequest("POST", { origin: "https://attacker.example" }),
+      );
+      expect(invalidOrigin.status).toBe(403);
+      expect(requireCurrentUserMock).not.toHaveBeenCalled();
+
+      const unauthorizedResponse = createUnauthorizedResponse();
+      requireCurrentUserMock.mockResolvedValueOnce({
+        response: unauthorizedResponse,
+      } as Awaited<ReturnType<typeof requireCurrentUser>>);
+      expect(await POST(buildRequest("POST"))).toBe(unauthorizedResponse);
+
+      const response = await POST(buildRequest("POST"));
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toMatchObject({
+        data: responseData,
+        meta: { cacheStatus: "disabled", warning: expect.any(String) },
+      });
+      expect(getCalendarEventsMock).not.toHaveBeenCalled();
+      expect(afterCallbacks).toHaveLength(0);
+    } finally {
+      environment.restore();
+    }
+  });
+
   it("有効なリクエストをサービスへ渡し、キャッシュ書き込みをafterに登録する", async () => {
     const writeCacheAfterResponse = jest.fn();
     getCalendarEventsMock.mockResolvedValue({

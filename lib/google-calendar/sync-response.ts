@@ -1,4 +1,4 @@
-export type SyncResponseStatus = "pending" | "success" | "failed";
+export type SyncResponseStatus = "pending" | "success" | "failed" | "disabled";
 
 export type SyncResponsePayload = {
   status: SyncResponseStatus;
@@ -27,6 +27,18 @@ export function buildPendingSyncResponse(): SyncResponsePayload {
     status: "pending",
     ok: true,
     pending: true,
+    errorMessage: null,
+    errorCode: null,
+    requiresCalendarSetup: false,
+    requiresSignOut: false,
+  };
+}
+
+export function buildDisabledSyncResponse(): SyncResponsePayload {
+  return {
+    status: "disabled",
+    ok: true,
+    pending: false,
     errorMessage: null,
     errorCode: null,
     requiresCalendarSetup: false,

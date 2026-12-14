@@ -24,3 +24,5 @@ export const SHIFTA_CALENDAR_TIMEZONE = "Asia/Tokyo";
 export const CALENDAR_SETUP_PATH = "/my/calendar-setup";
 export const GOOGLE_TOKEN_EXPIRED_REASON = "google-token-expired";
 export const GOOGLE_TOKEN_EXPIRED_LOGIN_PATH = `/login?reason=${GOOGLE_TOKEN_EXPIRED_REASON}`;
+export const LOCAL_DEVELOPMENT_CALENDAR_DISABLED_MESSAGE =
+  "ローカル開発モードでは Google Calendar 連携は無効です。";

@@ -53,6 +53,7 @@ import {
 } from "@/hooks/use-month-shifts";
 
 type DashboardPageClientProps = {
+  calendarSyncDisabled?: boolean;
   currentUserId: string;
   initialMonthShifts: MonthShift[];
   initialMonthStartDate: string;
@@ -781,6 +782,7 @@ export function DashboardPageLoadingSkeleton() {
 }
 
 export function DashboardPageClient({
+  calendarSyncDisabled = false,
   currentUserId,
   initialMonthShifts,
   initialMonthStartDate,
@@ -935,7 +937,7 @@ export function DashboardPageClient({
         />
       ) : null}
 
-      {!isInitialLoading ? (
+      {!isInitialLoading && !calendarSyncDisabled ? (
         <SyncStatusBanner
           failedShiftCount={failedShiftCount}
           isBulkRetrying={isBulkRetrying}

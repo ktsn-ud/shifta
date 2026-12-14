@@ -2,7 +2,10 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { LogIn } from "@/components/auth/login-button";
-import { auth } from "@/lib/auth";
+import { auth, signInLocalDevelopment } from "@/lib/auth";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { isLocalDevelopmentEnabled } from "@/lib/dev-mode";
 import { GOOGLE_TOKEN_EXPIRED_REASON } from "@/lib/google-calendar/constants";
 import {
   Card,
@@ -18,6 +21,7 @@ export const metadata: Metadata = {
 };
 
 type LoginPageSearchParams = {
+  error?: string;
   reason?: string;
 };
 
@@ -27,7 +31,13 @@ type LoginPageProps = {
 
 export default function Page({ searchParams }: LoginPageProps) {
   return (
-    <Suspense fallback={<LoginCard isTokenExpiredReason={false} />}>
+    <Suspense
+      fallback={
+        isLocalDevelopmentEnabled() ? null : (
+          <LoginCard isTokenExpiredReason={false} />
+        )
+      }
+    >
       <LoginContent searchParams={searchParams} />
     </Suspense>
   );
@@ -41,10 +51,59 @@ export async function LoginContent({ searchParams }: LoginPageProps) {
   }
 
   const resolvedSearchParams = searchParams ? await searchParams : undefined;
+  if (isLocalDevelopmentEnabled()) {
+    return (
+      <DevelopmentLoginCard
+        signInFailed={resolvedSearchParams?.error === "CredentialsSignin"}
+      />
+    );
+  }
+
   const reason = resolvedSearchParams?.reason;
   const isTokenExpiredReason = reason === GOOGLE_TOKEN_EXPIRED_REASON;
 
   return <LoginCard isTokenExpiredReason={isTokenExpiredReason} />;
+}
+
+function DevelopmentLoginCard({ signInFailed }: { signInFailed: boolean }) {
+  return (
+    <main className="flex min-h-svh items-center justify-center bg-background px-4 py-10">
+      <Card className="w-full max-w-md">
+        <CardHeader>
+          <CardTitle>Shifta 開発用ログイン</CardTitle>
+          <CardDescription>Google Calendar 同期は無効です。</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form
+            className="space-y-4"
+            action={async (formData) => {
+              "use server";
+              await signInLocalDevelopment(formData);
+            }}
+          >
+            <div className="space-y-2">
+              <label htmlFor="dev-login-token">開発用トークン</label>
+              <Input
+                id="dev-login-token"
+                name="token"
+                type="password"
+                autoComplete="off"
+                required
+              />
+            </div>
+            {signInFailed ? (
+              <p role="alert" className="text-sm text-destructive">
+                開発用ログインに失敗しました。
+              </p>
+            ) : null}
+            <Button className="w-full" type="submit">
+              開発用ユーザーでログイン
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
+    </main>
+  );
 }
 
 function LoginCard({

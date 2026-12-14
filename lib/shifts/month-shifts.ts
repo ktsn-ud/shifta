@@ -2,6 +2,7 @@ import { cache } from "react";
 import { cacheLife, cacheTag } from "next/cache";
 import { parseDateOnly } from "@/lib/api/date-time";
 import { userShiftsTag, userWorkplacesTag } from "@/lib/cache/tags";
+import { isLocalDevelopmentEnabled } from "@/lib/dev-mode";
 import { type Prisma } from "@/lib/generated/prisma/client";
 import { calculateWorkedMinutes } from "@/lib/payroll/estimate";
 import {
@@ -49,7 +50,7 @@ type MonthShiftDto = {
   transportationAllowance: number;
   shiftType: "NORMAL" | "LESSON";
   comment: string | null;
-  googleSyncStatus: "PENDING" | "SUCCESS" | "FAILED";
+  googleSyncStatus: "PENDING" | "SUCCESS" | "FAILED" | "DISABLED";
   googleSyncError: string | null;
   googleSyncedAt: string | null;
   workedMinutes: number;
@@ -106,9 +107,10 @@ function toMonthShiftDto(
     transportationAllowance: shift.transportationAllowance,
     shiftType: normalizedShiftType,
     comment: shift.comment,
-    googleSyncStatus:
-      shift.googleSyncStatus === "SUCCESS" ||
-      shift.googleSyncStatus === "FAILED"
+    googleSyncStatus: isLocalDevelopmentEnabled()
+      ? "DISABLED"
+      : shift.googleSyncStatus === "SUCCESS" ||
+          shift.googleSyncStatus === "FAILED"
         ? shift.googleSyncStatus
         : "PENDING",
     googleSyncError: shift.googleSyncError,
