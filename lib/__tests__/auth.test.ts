@@ -2,6 +2,8 @@
  * @jest-environment node
  */
 
+import { inspect } from "node:util";
+
 type SessionUser = {
   id: string;
   email: string;
@@ -21,6 +23,7 @@ type AdapterSession = {
 };
 
 type SessionPayload = {
+  expires?: Date | string;
   user: {
     email?: string | null;
     name?: string | null;
@@ -49,9 +52,18 @@ type DevelopmentToken = {
   shiftaLocalDevelopment?: boolean;
 };
 
+type GoogleAccount = {
+  provider: string;
+  providerAccountId: string;
+  access_token: string;
+  refresh_token: string;
+  id_token: string;
+};
+
 type CapturedNextAuthConfig = {
   providers: { id: string; authorize?: (credentials: unknown) => unknown }[];
   session?: { strategy: string };
+  logger?: { error: (error: Error) => void };
   adapter: {
     linkAccount?: (...args: readonly unknown[]) => Promise<unknown> | unknown;
     getSessionAndUser?:
@@ -59,6 +71,10 @@ type CapturedNextAuthConfig = {
       | ((...args: readonly unknown[]) => SessionAndUser | null);
   };
   callbacks: {
+    signIn: (params: {
+      account: GoogleAccount;
+      user: { email: string };
+    }) => Promise<boolean>;
     jwt?: (params: {
       token: DevelopmentToken;
       account?: { provider: string };
@@ -87,8 +103,11 @@ const mockLinkAccount = jest.fn();
 const mockRawAuth = jest.fn<Promise<unknown>, unknown[]>();
 const mockNextAuthFactory = jest.fn();
 const mockGoogleProvider = jest.fn();
-const mockEncryptOAuthToken = jest.fn((value: string | null) => value);
+const mockEncryptOAuthToken = jest.fn((value: string | null) =>
+  value === null ? null : `encrypted-${value}`,
+);
 const mockPrismaAdapterFactory = jest.fn();
+const mockPrismaAccountUpdateMany = jest.fn();
 const mockPrismaSessionFindUnique = jest.fn();
 const mockPrismaUserFindUnique = jest.fn();
 
@@ -96,6 +115,7 @@ let mockCapturedConfig: CapturedNextAuthConfig | undefined;
 
 jest.mock("next-auth", () => ({
   __esModule: true,
+  AuthError: class AuthError extends Error {},
   default: (...args: readonly unknown[]) => mockNextAuthFactory(...args),
 }));
 
@@ -121,7 +141,8 @@ jest.mock("@/lib/prisma", () => ({
         mockPrismaSessionFindUnique(...args),
     },
     account: {
-      updateMany: jest.fn(),
+      updateMany: (...args: readonly unknown[]) =>
+        mockPrismaAccountUpdateMany(...args),
     },
     user: {
       findUnique: (...args: readonly unknown[]) =>
@@ -165,6 +186,16 @@ function createSessionRecord(user: SessionUser): SessionRecord {
     userId: user.id,
     expires: new Date("2026-01-05T00:00:00.000Z"),
     user,
+  };
+}
+
+function createGoogleAccount(): GoogleAccount {
+  return {
+    provider: "google",
+    providerAccountId: "google-user-1",
+    access_token: "fixture-access",
+    refresh_token: "fixture-refresh",
+    id_token: "fixture-id",
   };
 }
 
@@ -249,6 +280,146 @@ describe("lib/auth", () => {
     }
 
     process.env.SHIFTA_PERF = originalPerf;
+  });
+
+  it("Google アカウント連携では暗号化したトークンだけを保存する", async () => {
+    const account = createGoogleAccount();
+    await loadAuthModule();
+
+    await mockCapturedConfig?.adapter.linkAccount?.(account);
+
+    expect(mockLinkAccount).toHaveBeenCalledTimes(1);
+    expect(mockLinkAccount).toHaveBeenCalledWith({
+      ...account,
+      access_token: "encrypted-fixture-access",
+      refresh_token: "encrypted-fixture-refresh",
+      id_token: "encrypted-fixture-id",
+    });
+  });
+
+  it("Google アカウント連携で暗号化に失敗したら保存せずに失敗する", async () => {
+    const account = createGoogleAccount();
+    mockEncryptOAuthToken.mockImplementationOnce(() => {
+      throw new Error("encryption unavailable");
+    });
+    const errorSpy = jest.spyOn(console, "error").mockImplementation(() => {});
+
+    try {
+      await loadAuthModule();
+
+      await expect(
+        mockCapturedConfig?.adapter.linkAccount?.(account),
+      ).rejects.toBeInstanceOf(Error);
+      expect(mockLinkAccount).not.toHaveBeenCalled();
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it("Google アカウント連携で暗号化済みの保存に失敗しても元の値で再試行しない", async () => {
+    const account = createGoogleAccount();
+    const privateFixture = "fixture-private-db-detail";
+    mockLinkAccount.mockRejectedValueOnce(new Error(privateFixture));
+    const errorSpy = jest.spyOn(console, "error").mockImplementation(() => {});
+
+    try {
+      await loadAuthModule();
+
+      const linkAccount = mockCapturedConfig?.adapter.linkAccount?.(account);
+      await expect(linkAccount).rejects.toBeInstanceOf(Error);
+      await expect(linkAccount).rejects.not.toThrow(privateFixture);
+      expect(mockLinkAccount).toHaveBeenCalledTimes(1);
+      expect(mockLinkAccount).toHaveBeenCalledWith({
+        ...account,
+        access_token: "encrypted-fixture-access",
+        refresh_token: "encrypted-fixture-refresh",
+        id_token: "encrypted-fixture-id",
+      });
+      expect(inspect(errorSpy.mock.calls, { depth: null })).not.toContain(
+        privateFixture,
+      );
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it.each(["encryption", "database"] as const)(
+    "Google 再ログイン時に %s のエラーでトークンを保存できなければ認証を拒否する",
+    async (failure) => {
+      const account = createGoogleAccount();
+      const privateFixture = "fixture-private-account-error";
+      if (failure === "encryption") {
+        mockEncryptOAuthToken.mockImplementationOnce(() => {
+          throw new Error(privateFixture);
+        });
+      } else {
+        mockPrismaAccountUpdateMany.mockRejectedValueOnce(
+          new Error(privateFixture),
+        );
+      }
+      const errorSpy = jest
+        .spyOn(console, "error")
+        .mockImplementation(() => {});
+
+      try {
+        await loadAuthModule();
+
+        await expect(
+          mockCapturedConfig?.callbacks.signIn({
+            account,
+            user: { email: "user@example.com" },
+          }),
+        ).resolves.toBe(false);
+        expect(mockPrismaAccountUpdateMany).toHaveBeenCalledTimes(
+          failure === "encryption" ? 0 : 1,
+        );
+        expect(inspect(errorSpy.mock.calls, { depth: null })).not.toContain(
+          privateFixture,
+        );
+      } finally {
+        errorSpy.mockRestore();
+      }
+    },
+  );
+
+  it("Google ログインのセッション応答は明示したユーザー情報と有効期限だけを返す", async () => {
+    const user = createSessionUser();
+    const sessionRecord = createSessionRecord(user);
+    const session = {
+      ...sessionRecord,
+      user: {
+        ...user,
+        internalUserField: "private-user-fixture",
+      },
+    };
+    await loadAuthModule();
+
+    const response = await mockCapturedConfig?.callbacks.session({
+      session,
+      user,
+    });
+
+    expect(response).toEqual({ user, expires: sessionRecord.expires });
+  });
+
+  it("Auth.js のエラーに含まれる内部情報をログに渡さない", async () => {
+    const privateFixture = "fixture-private-auth-error";
+    const error = new Error("Adapter failure", {
+      cause: new Error(privateFixture),
+    });
+    const errorSpy = jest.spyOn(console, "error").mockImplementation(() => {});
+
+    try {
+      await loadAuthModule();
+      mockCapturedConfig?.logger?.error(error);
+
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+      expect(inspect(errorSpy.mock.calls, { depth: null })).not.toContain(
+        privateFixture,
+      );
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 
   it("SHIFTA_PERF 未設定なら auth() no-arg でも追加計測ログを出さずに session を返す", async () => {

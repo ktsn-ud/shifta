@@ -8,6 +8,7 @@ import {
   GoogleCalendarAuthError,
 } from "@/lib/google-calendar/auth";
 import { createShiftaCalendar } from "@/lib/google-calendar/client";
+import { extractGoogleErrorStatus } from "@/lib/google-calendar/sync-error-policy";
 import { buildPendingSyncResponse } from "@/lib/google-calendar/sync-response";
 import { syncShiftsAfterBulkCreate } from "@/lib/google-calendar/syncStatus";
 import { prisma } from "@/lib/prisma";
@@ -102,11 +103,8 @@ export async function POST(request: Request) {
             failed: failedCount,
           },
         );
-      } catch (error) {
-        console.error("POST /api/calendar/initialize background sync failed", {
-          userId: current.user.id,
-          error,
-        });
+      } catch {
+        console.error("POST /api/calendar/initialize background sync failed");
       }
     });
 
@@ -136,7 +134,9 @@ export async function POST(request: Request) {
       );
     }
 
-    console.error("POST /api/calendar/initialize failed", error);
+    console.error("POST /api/calendar/initialize failed", {
+      status: extractGoogleErrorStatus(error),
+    });
     return jsonError("Googleカレンダー初期化に失敗しました", 500);
   }
 }

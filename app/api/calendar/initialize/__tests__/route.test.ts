@@ -1,3 +1,4 @@
+import { inspect } from "node:util";
 import { requireSessionAndCurrentUser } from "@/lib/api/current-user";
 import { verifyMutationRequest } from "@/lib/api/http";
 import { getGoogleAuthBySession } from "@/lib/google-calendar/auth";
@@ -235,5 +236,32 @@ describe("POST /api/calendar/initialize", () => {
     expect(response).toBe(errorResponse);
     expect(getGoogleAuthBySessionMock).not.toHaveBeenCalled();
     expect(createShiftaCalendarMock).not.toHaveBeenCalled();
+  });
+
+  it("Google OAuth エラーの内部情報はレスポンスにもログにも含めない", async () => {
+    const privateFixture = "fixture-private-google-error";
+    const providerError = Object.assign(new Error(privateFixture), {
+      config: { data: new URLSearchParams({ refresh_token: privateFixture }) },
+      response: { status: 503 },
+    });
+    getGoogleAuthBySessionMock.mockRejectedValueOnce(providerError);
+    const errorSpy = jest.spyOn(console, "error").mockImplementation(() => {});
+
+    try {
+      const response = await POST(
+        buildMutationRequest("http://localhost/api/calendar/initialize"),
+      );
+
+      expect(response.status).toBe(500);
+      expect(await response.json()).toEqual({
+        error: "Googleカレンダー初期化に失敗しました",
+      });
+      expect(inspect(errorSpy.mock.calls, { depth: null })).not.toContain(
+        privateFixture,
+      );
+      expect(createShiftaCalendarMock).not.toHaveBeenCalled();
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });
