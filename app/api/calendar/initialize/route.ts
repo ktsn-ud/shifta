@@ -1,6 +1,8 @@
 import { after } from "next/server";
 import { requireSessionAndCurrentUser } from "@/lib/api/current-user";
 import { jsonError, verifyMutationRequest } from "@/lib/api/http";
+import { isLocalDevelopmentEnabled } from "@/lib/dev-mode";
+import { LOCAL_DEVELOPMENT_CALENDAR_DISABLED_MESSAGE } from "@/lib/google-calendar/constants";
 import {
   getGoogleAuthBySession,
   GoogleCalendarAuthError,
@@ -37,6 +39,10 @@ export async function POST(request: Request) {
     const current = await requireSessionAndCurrentUser();
     if ("response" in current) {
       return current.response;
+    }
+
+    if (isLocalDevelopmentEnabled()) {
+      return jsonError(LOCAL_DEVELOPMENT_CALENDAR_DISABLED_MESSAGE, 409);
     }
 
     if (current.user.calendarId) {

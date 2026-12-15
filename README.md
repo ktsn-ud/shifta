@@ -22,14 +22,31 @@
 
 ## セットアップ
 
-### 1. 前提
+### Google 連携を使わないローカル開発
+
+シフト登録・勤務先管理・給与集計は、開発用 PostgreSQL とサンプルユーザーで試せます。Node.js 20+、pnpm 10.32.1、ローカルの Unix ソケットで接続する Docker と Docker Compose が必要です。リモートの Docker を選択している場合、起動スクリプトは開発用の認証情報を読み込む前に停止します。
+
+```bash
+pnpm install --frozen-lockfile
+bash scripts/local-dev/start.sh
+```
+
+セットアップは PostgreSQL を `127.0.0.1:55432` で起動し、既存のマイグレーションを開発用 DB に適用して、サンプルユーザーと勤務先を登録します。再実行時も DB ボリュームを使い続けます。Prisma Client の初回生成には `binaries.prisma.sh` へのアクセスが必要です。
+
+`http://localhost:3000/login` で、作業ディレクトリに生成された `.env.shifta-local` の `SHIFTA_DEV_LOGIN_TOKEN` を開発用ログインフォームに入力します。このファイルは Git の対象外です。開発用ログインと DB はループバックにバインドするため、クラウド環境ではその環境のブラウザーまたはポート転送からアクセスします。
+
+DB の起動だけなら `bash scripts/local-dev/start.sh --db-only`、アプリを起動せず DB の準備とサンプル登録まで行う場合は `bash scripts/local-dev/start.sh --setup-only` を使います。Prisma Client と DB の準備が済んでいてスキーマに変更がない場合は、`bash scripts/local-dev/start.sh --run-only` で再起動できます。この開発モードでは Google Calendar 連携は無効です。
+
+### Google 連携を使う開発
+
+#### 1. 前提
 
 - Node.js 20+
 - pnpm
 - PostgreSQL 互換 DB（Neon 推奨）
 - Google OAuth クライアント（Calendar 同期を使う場合）
 
-### 2. 環境変数
+#### 2. 環境変数
 
 `.env` を作成し、最低限以下を設定してください。
 
@@ -43,14 +60,14 @@ AUTH_GOOGLE_SECRET=
 
 Google Calendar 同期を利用する場合、Google OAuth 側で Calendar へのアクセス権限を付与してください。
 
-### 3. 依存関係と Prisma Client の準備
+#### 3. 依存関係と Prisma Client の準備
 
 ```bash
 pnpm install
 pnpm prisma generate
 ```
 
-### 4. 開発起動
+#### 4. 開発起動
 
 ```bash
 pnpm dev

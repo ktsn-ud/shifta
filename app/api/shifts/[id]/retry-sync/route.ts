@@ -2,6 +2,8 @@ import { requireCurrentUser } from "@/lib/api/current-user";
 import { jsonError, verifyMutationRequest } from "@/lib/api/http";
 import { retryShiftSync } from "@/lib/google-calendar/syncStatus";
 import { jsonNoStore } from "@/lib/api/cache-control";
+import { isLocalDevelopmentEnabled } from "@/lib/dev-mode";
+import { LOCAL_DEVELOPMENT_CALENDAR_DISABLED_MESSAGE } from "@/lib/google-calendar/constants";
 
 type Context = {
   params: Promise<{ id: string }>;
@@ -17,6 +19,10 @@ export async function POST(request: Request, context: Context) {
     const current = await requireCurrentUser();
     if ("response" in current) {
       return current.response;
+    }
+
+    if (isLocalDevelopmentEnabled()) {
+      return jsonError(LOCAL_DEVELOPMENT_CALENDAR_DISABLED_MESSAGE, 409);
     }
 
     const { id } = await context.params;

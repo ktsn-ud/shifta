@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { after } from "next/server";
 import { z } from "zod";
 import { requireCurrentUser } from "@/lib/api/current-user";
 import { jsonNoStore } from "@/lib/api/cache-control";
@@ -10,7 +9,7 @@ import {
 } from "@/lib/api/http";
 import { revalidateShiftDomainTags } from "@/lib/cache/revalidate";
 import { syncShiftsAfterBulkUpdate } from "@/lib/google-calendar/syncStatus";
-import { buildPendingSyncResponse } from "@/lib/google-calendar/sync-response";
+import { scheduleCalendarSync } from "@/lib/google-calendar/schedule-sync";
 import { resolveAffectedPaymentMonthKeys } from "@/lib/payroll/affected-payment-month";
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@/lib/generated/prisma/client";
@@ -369,7 +368,7 @@ export async function PATCH(request: Request) {
           ).filter((shift) => editsById.has(shift.id))
         : [];
 
-    after(async () => {
+    const sync = scheduleCalendarSync(async () => {
       try {
         await syncShiftsAfterBulkUpdate(shiftIds, current.user.id);
       } catch (error) {
@@ -384,8 +383,8 @@ export async function PATCH(request: Request) {
     return jsonNoStore({
       data,
       summary: { total: data.length, failed: 0 },
-      sync: buildPendingSyncResponse(),
-      syncStatus: "pending",
+      sync,
+      syncStatus: sync.status,
     });
   } catch (error) {
     console.error("PATCH /api/shifts/bulk-edit failed", error);

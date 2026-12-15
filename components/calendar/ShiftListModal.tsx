@@ -23,7 +23,7 @@ type ShiftListModalShift = {
   endTime: string;
   shiftType: "NORMAL" | "LESSON";
   comment: string | null;
-  googleSyncStatus: "PENDING" | "SUCCESS" | "FAILED";
+  googleSyncStatus: "PENDING" | "SUCCESS" | "FAILED" | "DISABLED";
   googleSyncError: string | null;
   estimatedPay: number | null;
   transportationAllowance: number;
@@ -95,6 +95,9 @@ function formatSyncStatus(status: ShiftListModalShift["googleSyncStatus"]): {
   }
   if (status === "SUCCESS") {
     return { label: "成功", variant: "secondary" };
+  }
+  if (status === "DISABLED") {
+    return { label: "同期なし", variant: "secondary" };
   }
   return { label: "同期中", variant: "secondary" };
 }

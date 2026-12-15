@@ -123,6 +123,12 @@ export function parseGoogleCalendarEventsResponse(
       typeof payload.meta.warning === "string"
         ? payload.meta.warning
         : "Google予定は最新でない可能性があります。";
+  } else if (
+    isRecord(payload.meta) &&
+    payload.meta.cacheStatus === "disabled" &&
+    typeof payload.meta.warning === "string"
+  ) {
+    cacheWarning = payload.meta.warning;
   }
 
   return {

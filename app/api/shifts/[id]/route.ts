@@ -1,4 +1,4 @@
-import { after, connection } from "next/server";
+import { connection } from "next/server";
 import { requireCurrentUser } from "@/lib/api/current-user";
 import {
   jsonError,
@@ -10,7 +10,7 @@ import {
   syncShiftAfterUpdate,
   syncShiftDeletion,
 } from "@/lib/google-calendar/syncStatus";
-import { buildPendingSyncResponse } from "@/lib/google-calendar/sync-response";
+import { scheduleCalendarSync } from "@/lib/google-calendar/schedule-sync";
 import { prisma } from "@/lib/prisma";
 import { jsonNoStore } from "@/lib/api/cache-control";
 import { revalidateShiftDomainTags } from "@/lib/cache/revalidate";
@@ -158,19 +158,19 @@ export async function PUT(request: Request, context: Context) {
       });
     });
 
-    if (updated) {
-      after(async () => {
-        try {
-          await syncShiftAfterUpdate(updated.id, current.user.id);
-        } catch (error) {
-          console.error("PUT /api/shifts/:id background sync failed", {
-            userId: current.user.id,
-            shiftId: updated.id,
-            error,
-          });
-        }
-      });
-    }
+    const sync = updated
+      ? scheduleCalendarSync(async () => {
+          try {
+            await syncShiftAfterUpdate(updated.id, current.user.id);
+          } catch (error) {
+            console.error("PUT /api/shifts/:id background sync failed", {
+              userId: current.user.id,
+              shiftId: updated.id,
+              error,
+            });
+          }
+        })
+      : null;
 
     const paymentMonthKeys = resolveAffectedPaymentMonthKeys([
       {
@@ -191,8 +191,8 @@ export async function PUT(request: Request, context: Context) {
 
     return jsonNoStore({
       data: updated,
-      sync: updated ? buildPendingSyncResponse() : null,
-      syncStatus: updated ? "pending" : null,
+      sync,
+      syncStatus: sync?.status ?? null,
     });
   } catch (error) {
     console.error("PUT /api/shifts/:id failed", error);
@@ -251,7 +251,7 @@ export async function DELETE(request: Request, context: Context) {
       ...(paymentMonthKeys ? { paymentMonthKeys } : {}),
     });
 
-    after(async () => {
+    const sync = scheduleCalendarSync(async () => {
       try {
         await syncShiftDeletion(id, current.user.id, existing.googleEventId);
       } catch (error) {
@@ -267,8 +267,8 @@ export async function DELETE(request: Request, context: Context) {
     return jsonNoStore({
       id,
       message: "Shift deleted successfully",
-      sync: buildPendingSyncResponse(),
-      syncStatus: "pending",
+      sync,
+      syncStatus: sync.status,
     });
   } catch (error) {
     console.error("DELETE /api/shifts/:id failed", error);

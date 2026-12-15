@@ -1,11 +1,10 @@
-import { after } from "next/server";
 import { z } from "zod";
 import { requireCurrentUser } from "@/lib/api/current-user";
 import { TIME_ONLY_REGEX } from "@/lib/api/date-time";
 import { jsonError, parseJsonBody } from "@/lib/api/http";
 import { isSameTimeShift } from "@/lib/shifts/time";
 import { syncShiftAfterUpdate } from "@/lib/google-calendar/syncStatus";
-import { buildPendingSyncResponse } from "@/lib/google-calendar/sync-response";
+import { scheduleCalendarSync } from "@/lib/google-calendar/schedule-sync";
 import { prisma } from "@/lib/prisma";
 import { jsonNoStore } from "@/lib/api/cache-control";
 import { revalidateShiftDomainTags } from "@/lib/cache/revalidate";
@@ -135,7 +134,7 @@ export async function PATCH(request: Request, context: Context) {
       ...(paymentMonthKeys ? { paymentMonthKeys } : {}),
     });
 
-    after(async () => {
+    const sync = scheduleCalendarSync(async () => {
       try {
         await syncShiftAfterUpdate(updated.id, current.user.id);
       } catch (error) {
@@ -159,8 +158,8 @@ export async function PATCH(request: Request, context: Context) {
 
     return jsonNoStore({
       ...responsePayload,
-      sync: buildPendingSyncResponse(),
-      syncStatus: "pending",
+      sync,
+      syncStatus: sync.status,
     });
   } catch (error) {
     console.error("PATCH /api/shifts/:id/confirm failed", error);

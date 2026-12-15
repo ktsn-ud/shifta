@@ -1,14 +1,12 @@
-import { after, connection } from "next/server";
+import { connection } from "next/server";
 import { unstable_rethrow } from "next/navigation";
 import { z } from "zod";
 import { requireCurrentUser } from "@/lib/api/current-user";
 import { jsonError, parseJsonBody } from "@/lib/api/http";
 import { prisma } from "@/lib/prisma";
 import { jsonNoStore } from "@/lib/api/cache-control";
-import {
-  buildPendingSyncResponse,
-  buildSuccessSyncResponse,
-} from "@/lib/google-calendar/sync-response";
+import { buildSuccessSyncResponse } from "@/lib/google-calendar/sync-response";
+import { scheduleCalendarSync } from "@/lib/google-calendar/schedule-sync";
 import { syncShiftDeletionsAfterWorkplaceDeletion } from "@/lib/google-calendar/syncStatus";
 import { createRequestTiming } from "@/lib/perf/request-timing";
 import { getCachedWorkplaceDetail } from "@/lib/cache/workplace-read-cache";
@@ -312,31 +310,32 @@ export async function deleteWorkplaceRouteAction(_: Request, context: Context) {
         : [{ id: shift.id, googleEventId: shift.googleEventId }],
     );
 
-    if (shiftDeletionTargets.length > 0) {
-      after(async () => {
-        try {
-          const summary = await syncShiftDeletionsAfterWorkplaceDeletion(
-            shiftDeletionTargets,
-            current.user.id,
-          );
+    const sync =
+      shiftDeletionTargets.length > 0
+        ? scheduleCalendarSync(async () => {
+            try {
+              const summary = await syncShiftDeletionsAfterWorkplaceDeletion(
+                shiftDeletionTargets,
+                current.user.id,
+              );
 
-          if (summary.failed > 0) {
-            console.warn(
-              "DELETE /api/workplaces/:id background sync partially failed",
-              summary,
-            );
-          }
-        } catch {
-          console.warn(
-            "DELETE /api/workplaces/:id background sync partially failed",
-            {
-              total: shiftDeletionTargets.length,
-              failed: shiftDeletionTargets.length,
-            },
-          );
-        }
-      });
-    }
+              if (summary.failed > 0) {
+                console.warn(
+                  "DELETE /api/workplaces/:id background sync partially failed",
+                  summary,
+                );
+              }
+            } catch {
+              console.warn(
+                "DELETE /api/workplaces/:id background sync partially failed",
+                {
+                  total: shiftDeletionTargets.length,
+                  failed: shiftDeletionTargets.length,
+                },
+              );
+            }
+          })
+        : buildSuccessSyncResponse();
 
     return jsonNoStore({
       data: {
@@ -344,10 +343,7 @@ export async function deleteWorkplaceRouteAction(_: Request, context: Context) {
         deleted: true,
         relatedCounts,
       },
-      sync:
-        shiftDeletionTargets.length > 0
-          ? buildPendingSyncResponse()
-          : buildSuccessSyncResponse(),
+      sync,
       warning:
         relatedCounts.shifts +
           relatedCounts.payrollRules +

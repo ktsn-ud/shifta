@@ -1,3 +1,4 @@
+import { after } from "next/server";
 import { requireCurrentUser } from "@/lib/api/current-user";
 import { requireOwnedWorkplace } from "@/lib/api/workplace";
 import { revalidateShiftDomainTags } from "@/lib/cache/revalidate";
@@ -86,6 +87,55 @@ describe("/api/shifts cache revalidation", () => {
     requireCurrentUserMock.mockResolvedValue({
       user: { id: "user-1" },
     } as Awaited<ReturnType<typeof requireCurrentUser>>);
+  });
+
+  it("saves a local shift with Calendar synchronization disabled", async () => {
+    const environment = jest.replaceProperty(process, "env", {
+      ...process.env,
+      NODE_ENV: "development",
+      SHIFTA_LOCAL_DEV: "1",
+      DATABASE_URL: "postgresql://127.0.0.1:55432/shifta",
+    });
+    try {
+      requireOwnedWorkplaceMock.mockResolvedValue({
+        workplace: createWorkplace(),
+      } as Awaited<ReturnType<typeof requireOwnedWorkplace>>);
+      prismaShiftCreateMock.mockResolvedValue({ id: "shift-1" } as never);
+      const { POST } = await loadRouteModule();
+
+      const response = await POST(
+        createRequest(
+          {
+            workplaceId: "workplace-1",
+            date: "2026-03-16",
+            shiftType: "NORMAL",
+            startTime: "09:00",
+            endTime: "18:00",
+          },
+          "POST",
+        ),
+      );
+
+      if (!response) {
+        throw new Error("response is undefined");
+      }
+      expect(response.status).toBe(201);
+      await expect(response.json()).resolves.toMatchObject({
+        data: { id: "shift-1" },
+        sync: { status: "disabled", pending: false },
+      });
+      expect(prismaShiftCreateMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            workplaceId: "workplace-1",
+            googleSyncStatus: "DISABLED",
+          }),
+        }),
+      );
+      expect(after).not.toHaveBeenCalled();
+    } finally {
+      environment.restore();
+    }
   });
 
   it("passes the created shift's payment month to revalidation", async () => {

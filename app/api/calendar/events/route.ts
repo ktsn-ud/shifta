@@ -2,6 +2,8 @@ import { after, connection } from "next/server";
 import { requireCurrentUser } from "@/lib/api/current-user";
 import { jsonError, verifyMutationRequest } from "@/lib/api/http";
 import { jsonNoStore } from "@/lib/api/cache-control";
+import { isLocalDevelopmentEnabled } from "@/lib/dev-mode";
+import { LOCAL_DEVELOPMENT_CALENDAR_DISABLED_MESSAGE } from "@/lib/google-calendar/constants";
 import { GoogleCalendarAuthError } from "@/lib/google-calendar/auth";
 import {
   classifyGoogleCalendarError,
@@ -87,6 +89,20 @@ async function handleCalendarEventsRequest(request: Request) {
     const range = parseCalendarEventsMonth(url.searchParams.get("month"));
     if (!range)
       return jsonError("month は YYYY-MM 形式で指定してください", 400);
+    if (isLocalDevelopmentEnabled()) {
+      return jsonNoStore({
+        data: {
+          month: range.month,
+          calendars: [],
+          selectedCalendarIds: [],
+          dates: [],
+        },
+        meta: {
+          cacheStatus: "disabled",
+          warning: LOCAL_DEVELOPMENT_CALENDAR_DISABLED_MESSAGE,
+        },
+      });
+    }
     const requestedCalendarIds = normalizeRequestedCalendarIds(
       url.searchParams.getAll("calendarId"),
     );

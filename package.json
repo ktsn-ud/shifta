@@ -24,6 +24,7 @@
     "@base-ui/react": "^1.9.0",
     "@holiday-jp/holiday_jp": "^2.5.2",
     "@prisma/adapter-neon": "^6.19.3",
+    "@prisma/adapter-pg": "6.19.3",
     "@prisma/client": "^6.19.3",
     "@tanstack/react-query": "^5.108.4",
     "class-variance-authority": "^0.7.1",

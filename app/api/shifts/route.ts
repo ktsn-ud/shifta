@@ -1,4 +1,4 @@
-import { after, connection } from "next/server";
+import { connection } from "next/server";
 import { z } from "zod";
 import { requireCurrentUser } from "@/lib/api/current-user";
 import {
@@ -17,7 +17,8 @@ import {
   syncShiftAfterCreate,
   syncShiftDeletion,
 } from "@/lib/google-calendar/syncStatus";
-import { buildPendingSyncResponse } from "@/lib/google-calendar/sync-response";
+import { scheduleCalendarSync } from "@/lib/google-calendar/schedule-sync";
+import { isLocalDevelopmentEnabled } from "@/lib/dev-mode";
 import {
   buildShiftData,
   ShiftValidationError,
@@ -110,6 +111,9 @@ export async function POST(request: Request) {
     const created = await prisma.shift.create({
       data: {
         ...built.shiftData,
+        ...(isLocalDevelopmentEnabled()
+          ? { googleSyncStatus: "DISABLED" }
+          : {}),
         ...(built.lessonRange
           ? {
               lessonRange: {
@@ -135,19 +139,19 @@ export async function POST(request: Request) {
       },
     });
 
-    if (created) {
-      after(async () => {
-        try {
-          await syncShiftAfterCreate(created.id, current.user.id);
-        } catch (error) {
-          console.error("POST /api/shifts background sync failed", {
-            userId: current.user.id,
-            shiftId: created.id,
-            error,
-          });
-        }
-      });
-    }
+    const sync = created
+      ? scheduleCalendarSync(async () => {
+          try {
+            await syncShiftAfterCreate(created.id, current.user.id);
+          } catch (error) {
+            console.error("POST /api/shifts background sync failed", {
+              userId: current.user.id,
+              shiftId: created.id,
+              error,
+            });
+          }
+        })
+      : null;
 
     const paymentMonthKeys = resolveAffectedPaymentMonthKeys([
       {
@@ -165,8 +169,8 @@ export async function POST(request: Request) {
     return jsonNoStore(
       {
         data: created,
-        sync: created ? buildPendingSyncResponse() : null,
-        syncStatus: created ? "pending" : null,
+        sync,
+        syncStatus: sync?.status ?? null,
       },
       { status: 201 },
     );
@@ -308,7 +312,7 @@ export async function DELETE(request: Request) {
       ...(paymentMonthKeys ? { paymentMonthKeys } : {}),
     });
 
-    after(async () => {
+    const sync = scheduleCalendarSync(async () => {
       const results = await Promise.allSettled(
         targets.map(async (target) => {
           return syncShiftDeletion(
@@ -339,8 +343,8 @@ export async function DELETE(request: Request) {
     return jsonNoStore({
       deletedIds: uniqueShiftIds,
       deletedCount: uniqueShiftIds.length,
-      sync: uniqueShiftIds.length > 0 ? buildPendingSyncResponse() : null,
-      syncStatus: "pending",
+      sync: uniqueShiftIds.length > 0 ? sync : null,
+      syncStatus: sync.status,
     });
   } catch (error) {
     console.error("DELETE /api/shifts failed", error);

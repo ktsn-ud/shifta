@@ -26,7 +26,7 @@ type MonthShift = {
   transportationAllowance: number;
   shiftType: "NORMAL" | "LESSON";
   comment: string | null;
-  googleSyncStatus: "PENDING" | "SUCCESS" | "FAILED";
+  googleSyncStatus: "PENDING" | "SUCCESS" | "FAILED" | "DISABLED";
   googleSyncError: string | null;
   googleSyncedAt: string | null;
   workedMinutes: number;
@@ -188,7 +188,8 @@ function normalizeMonthShift(raw: unknown): MonthShift | null {
         : null,
     googleSyncStatus:
       shift.googleSyncStatus === "SUCCESS" ||
-      shift.googleSyncStatus === "FAILED"
+      shift.googleSyncStatus === "FAILED" ||
+      shift.googleSyncStatus === "DISABLED"
         ? shift.googleSyncStatus
         : "PENDING",
     googleSyncError: shift.googleSyncError ?? null,
