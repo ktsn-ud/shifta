@@ -133,8 +133,8 @@ async function migrateLegacyPlainTextTokens(
         refresh_token: encryptOAuthToken(refreshToken),
       },
     });
-  } catch (error) {
-    console.warn("Failed to migrate legacy google oauth token format", error);
+  } catch {
+    console.warn("Failed to migrate legacy Google OAuth tokens");
   }
 }
 
@@ -180,7 +180,7 @@ async function getGoogleAccountByUserId(
       refresh_token: refreshToken.token,
     };
   } catch (error) {
-    console.error("Failed to decrypt Google OAuth token", error);
+    console.error("Failed to decrypt Google OAuth token");
     if (
       error instanceof OAuthTokenCryptoError &&
       error.code === "MISSING_ENCRYPTION_SECRET"
@@ -316,7 +316,9 @@ async function syncAccountScopeFromTokenInfo(
 
     return scopeFromToken;
   } catch (error) {
-    console.warn("Failed to synchronize Google account scope", error);
+    console.warn("Failed to synchronize Google account scope", {
+      status: extractGoogleErrorStatus(error),
+    });
     return currentScope;
   }
 }

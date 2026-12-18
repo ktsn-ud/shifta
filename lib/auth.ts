@@ -51,12 +51,8 @@ adapter.linkAccount = (async (
         encryptOAuthToken(account.refresh_token ?? null) ?? undefined,
       id_token: encryptOAuthToken(account.id_token ?? null) ?? undefined,
     });
-  } catch (error) {
-    console.error(
-      "Failed to encrypt oauth token on initial account link",
-      error,
-    );
-    return baseLinkAccount(account);
+  } catch {
+    throw new Error("Failed to persist encrypted Google account");
   }
 }) as NonNullable<typeof adapter.linkAccount>;
 
@@ -84,6 +80,7 @@ if (baseGetSessionAndUser) {
       });
     })) as typeof adapter.getSessionAndUser;
 }
+
 const googleAuthConfig = {
   adapter,
   providers: [
@@ -100,6 +97,14 @@ const googleAuthConfig = {
     }),
   ],
   trustHost: true,
+  logger: {
+    error(error) {
+      // Adapter and provider exceptions can include session or OAuth credentials.
+      console.error("Auth.js request failed", {
+        type: error instanceof AuthError ? error.type : "Unknown",
+      });
+    },
+  },
   callbacks: {
     signIn: async ({ user, account }) => {
       if (account?.provider !== "google" || !user.email) {
@@ -146,7 +151,12 @@ const googleAuthConfig = {
             });
           }
         }
+      } catch {
+        console.error("Failed to persist encrypted Google OAuth tokens");
+        return false;
+      }
 
+      try {
         const existingUser = await prisma.user.findUnique({
           where: { email: user.email },
           select: { id: true },
@@ -164,8 +174,8 @@ const googleAuthConfig = {
               : null,
           },
         });
-      } catch (error) {
-        console.error("Failed to persist google token expiry", error);
+      } catch {
+        console.error("Failed to persist Google token expiry");
       }
 
       return true;
@@ -189,20 +199,21 @@ const googleAuthConfig = {
       return measureAuthTiming("userHydrate", async () => {
         const sessionUser = user as SessionCallbackUser;
 
-        session.user = {
-          ...session.user,
-          id: sessionUser.id,
-          email: sessionUser.email,
-          name: sessionUser.name ?? null,
-          image: sessionUser.image ?? null,
-          emailVerified: sessionUser.emailVerified ?? null,
-          calendarId: sessionUser.calendarId ?? null,
-          googleTokenExpiresAt: sessionUser.googleTokenExpiresAt ?? null,
-          createdAt: sessionUser.createdAt,
-          updatedAt: sessionUser.updatedAt,
+        // Auth.js passes the adapter record into this callback for DB sessions.
+        return {
+          expires: session.expires,
+          user: {
+            id: sessionUser.id,
+            email: sessionUser.email,
+            name: sessionUser.name ?? null,
+            image: sessionUser.image ?? null,
+            emailVerified: sessionUser.emailVerified ?? null,
+            calendarId: sessionUser.calendarId ?? null,
+            googleTokenExpiresAt: sessionUser.googleTokenExpiresAt ?? null,
+            createdAt: sessionUser.createdAt,
+            updatedAt: sessionUser.updatedAt,
+          },
         };
-
-        return session;
       });
     },
   },
